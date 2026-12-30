@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="application-version" content="1.2.2">
+<meta name="application-version" content="1.2.3">
 <meta name="theme-color" content="#ae2856">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -2733,7 +2733,7 @@ function play(w=d,speed=1){
 function stopAudio(){ if(window.speechSynthesis?.speaking||window.speechSynthesis?.pending)window.speechSynthesis.cancel(); $('voice').onended=stopAudio;
  silenceDemo();
  stopReading();
- $('voice').pause();$('hear').classList.remove('playing');$('audioPrompt').classList.remove('playing');
+ $('voice').onerror=null;$('voice').pause();$('hear').classList.remove('playing');$('audioPrompt').classList.remove('playing');
  $('repeatWord').classList.remove('active');$('slowWord').classList.remove('active')
 }
 $('voice').onended=stopAudio;
@@ -4593,8 +4593,9 @@ function parentSettings(){
  <small>${last?'Last lesson · '+last.date+' · '+last.clean+' of '+last.total+' spelt first try.':'No lessons finished yet.'} ${wordsDue.length} due for review.</small>
  ${miss.length?'<small>More practice · '+miss.slice(0,10).join(', ')+'</small>':''}
  <div class="stActions">${pillS(S.muted?'Turn voice on':'Turn voice off',()=>{S.muted=!S.muted;persist();parentSettings()})}
- ${old('favorites','Favourites')+old('book','Unit practice')+old('awards','Badges')+pillS('Replay story',()=>prologue(0,true))}</div>`,true)
+ ${old('favorites','Favourites')+old('book','Unit practice')+old('awards','Badges')+pillS('Replay story',()=>prologue(0,true))+roundS('Listening lines',foodSettings)}</div>`,true)
 }
+
 function courseStart(index=course.run?.lesson??course.next){
  if(course.run&&course.run.lesson!==index)parkLesson();
  if(!course.run&&course.paused[index]){
@@ -5053,6 +5054,177 @@ function pond(){
  show(null);replay();
 }
 
+// Local family recordings. A missing or invalid clip keeps the original exercise usable.
+const foodLines=[
+{"id":"feed_apple","line":"Can you give our friend an apple?","word":"apple","scene":"Farm"},
+{"id":"feed_carrot","line":"A carrot would be yummy!","word":"carrot","scene":"Farm"},
+{"id":"feed_banana","line":"Our friend wants a banana.","word":"banana","scene":"Farm"},
+{"id":"feed_mango","line":"Can you find a mango for me?","word":"mango","scene":"Farm"},
+{"id":"feed_rice","line":"Let's share some rice with our friend.","word":"rice","scene":"Farm"},
+{"id":"feed_tomato","line":"A tomato would make our friend happy!","word":"tomato","scene":"Farm"},
+{"id":"feed_meat","line":"Could you bring me some meat?","word":"meat","scene":"Farm"},
+{"id":"cook_apple","line":"Can you find an apple for me?","word":"apple","scene":"Kitchen"},
+{"id":"cook_grape","line":"Let's put a grape in the bowl.","word":"grape","scene":"Kitchen"},
+{"id":"cook_banana","line":"I need a banana, please.","word":"banana","scene":"Kitchen"},
+{"id":"cook_egg","line":"Let's crack an egg together!","word":"egg","scene":"Kitchen"},
+{"id":"cook_cheese","line":"Could you pass me the cheese?","word":"cheese","scene":"Kitchen"},
+{"id":"cook_tomato","line":"Can you find a tomato?","word":"tomato","scene":"Kitchen"},
+{"id":"cook_pasta","line":"We need some pasta for this dish.","word":"pasta","scene":"Kitchen"},
+{"id":"cook_meatballs","line":"Where are the meatballs?","word":"meatballs","scene":"Kitchen"},
+{"id":"cook_carrot","line":"Let's chop up a carrot.","word":"carrot","scene":"Kitchen"},
+{"id":"cook_potato","line":"Can you pass me a potato?","word":"potato","scene":"Kitchen"},
+{"id":"cook_onion","line":"I need an onion, please.","word":"onion","scene":"Kitchen"},
+{"id":"cook_bread","line":"Let's get some bread for our toast.","word":"bread","scene":"Kitchen"},
+{"id":"cook_milk","line":"Can you pour in some milk?","word":"milk","scene":"Kitchen"},
+{"id":"cook_chocolate","line":"A little chocolate would be lovely!","word":"chocolate","scene":"Kitchen"},
+{"id":"cook_beans","line":"Let's add some beans to the pot.","word":"beans","scene":"Kitchen"},
+{"id":"cook_juice","line":"Can you pass me the juice?","word":"juice","scene":"Kitchen"},
+{"id":"feed_apple2","line":"An apple would be a lovely snack!","word":"apple","scene":"Farm"},
+{"id":"feed_carrot2","line":"Can you bring our friend a carrot?","word":"carrot","scene":"Farm"},
+{"id":"feed_banana2","line":"Let's peel a banana for our friend.","word":"banana","scene":"Farm"},
+{"id":"feed_mango2","line":"Our friend would love a mango!","word":"mango","scene":"Farm"},
+{"id":"feed_rice2","line":"Can you find some rice?","word":"rice","scene":"Farm"},
+{"id":"feed_tomato2","line":"Let's give our friend a tomato.","word":"tomato","scene":"Farm"},
+{"id":"feed_meat2","line":"Our friend wants some meat, please.","word":"meat","scene":"Farm"},
+{"id":"cook_tomato2","line":"Let's slice a tomato together.","word":"tomato","scene":"Kitchen"},
+{"id":"cook_milk2","line":"We need some milk, please.","word":"milk","scene":"Kitchen"},
+{"id":"cook_cheese2","line":"Let's add a little cheese.","word":"cheese","scene":"Kitchen"},
+{"id":"cook_egg2","line":"Could you get me an egg?","word":"egg","scene":"Kitchen"},
+{"id":"cook_banana2","line":"Let's add a banana to the bowl.","word":"banana","scene":"Kitchen"},
+{"id":"cook_chocolate2","line":"Can you find the chocolate?","word":"chocolate","scene":"Kitchen"}
+]
+;
+const recordings=new Map();
+let recordingsLoaded,voiceDb;
+function recordStore(){
+ if(!voiceDb)voiceDb=new Promise((resolve,reject)=>{
+  const req=indexedDB.open('paris-food-listening-v1',1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('clips');
+  req.onsuccess=()=>resolve(req.result);
+  req.onerror=()=>reject(req.error);
+  req.onblocked=()=>reject(Error('Recording storage is busy'))
+ });
+ return voiceDb
+}
+async function recordingOp(mode,fn){
+ const db=await recordStore();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('clips',mode);
+  tx.oncomplete=()=>resolve();
+  tx.onabort=()=>reject(tx.error);
+  fn(tx.objectStore('clips'))
+ })
+}
+function keepRecording(id,url){
+ recordings.delete(id);
+ if(typeof url==='string'&&url.startsWith('data:audio/'))recordings.set(id,url)
+}
+function loadRecordings(){
+ if(!getLocal(journal+'-audio',false))return Promise.resolve();
+ return recordingsLoaded??=recordingOp('readonly',store=>{
+  for(const {id} of foodLines){
+   const read=store.get(journal+'/'+id);
+   read.onsuccess=()=>{if(read.result)keepRecording(id,read.result)}
+  }
+ }).catch(()=>{recordingsLoaded=null})
+}
+loadRecordings();
+function chooseRequest(kind,w){
+ const available=foodLines.filter(row=>row.id.startsWith(kind+'_')&&row.word===w.w&&recordings.has(row.id));
+ return available.length?mix(available)[0].id:null
+}
+function hearRequest(id,w,done){
+ const a=$('voice');
+ const finish=()=>{stopAudio();done?.()};
+ const single=()=>{play(w);a.onended=finish};
+ if(!recordings.has(id))return single();
+ stopAudio();
+ const url=recordings.get(id);
+ const fail=()=>{if(a.onended===finish&&a.src===url)single()};
+ a.src=url;a.playbackRate=1;a.onended=finish;a.onerror=fail;
+ a.play().catch(e=>{if(e.name!=='AbortError')fail()})
+}
+async function checkRecording(file){
+ const ext=file.name.split('.').pop().toLowerCase();
+ const type={wav:'audio/wav',mp3:'audio/mpeg',m4a:'audio/mp4'}[ext];
+ if(!type)return false;
+ const url=await new Promise(resolve=>{
+  const reader=new FileReader();
+  reader.onload=()=>resolve(reader.result);
+  reader.onerror=()=>resolve(null);
+  reader.readAsDataURL(file.slice(0,file.size,type))
+ });
+ if(!url)return false;
+ return new Promise(resolve=>{
+  const a=new Audio();
+  const timer=setTimeout(()=>end(false),5000);
+  function end(ok){
+   clearTimeout(timer);a.onloadedmetadata=a.onerror=null;
+   resolve(ok?url:false)
+  }
+  a.preload='metadata';a.onloadedmetadata=()=>end(a.duration>.3&&a.duration<=20);
+  a.onerror=()=>end(false);a.src=url
+ })
+}
+function foodSettings(){
+ let selected=0;
+ stView('Parents',()=>`<h2>Listening lines</h2>
+ <p>Add short recordings of the full sentences. They stay in this browser.</p>
+ <select id="lineSelect" aria-label="Choose a sentence"></select>
+ <p id="lineScript" lang="en"></p>
+ <small id="lineName"></small>
+ <div class="stActions">
+ ${roundS('Listen',()=>{const row=foodLines[selected];hearRequest(row.id,list(row.word)[0])})}
+ ${pink('Import audio',()=>$('lineFiles').click())}
+ ${pillS('Remove',remove)}</div>
+ <input hidden type="file" multiple id="lineFiles" accept=".wav,.mp3,.m4a,audio/*">
+ <small id="lineInfo" role="status"></small>
+ <small>Choose one clip for the selected line, or import several named files. WAV, MP3 or M4A · up to 20 seconds each. Missing lines use the original word.</small>
+ ${pillS('Back to settings',parentSettings)}`,true);
+ const select=$('lineSelect'),input=$('lineFiles'),status=$('lineInfo');
+ function update(msg=''){
+  if(!select.isConnected)return;
+  select.innerHTML=foodLines.map(({id,word,scene},i)=>`<option value="${i}">${recordings.has(id)?'✓ ':''}${scene} · ${word}${id.endsWith('2')?' (2)':''}</option>`).join('');
+  select.value=String(selected);
+  const row=foodLines[selected];
+  $('lineScript').textContent=row.line;
+  $('lineName').textContent=row.id+'.wav';
+  const buttons=select.parentNode.querySelectorAll('.stActions button');
+  buttons[0].disabled=buttons[2].disabled=!recordings.has(row.id);
+  status.textContent=msg+' '+recordings.size+' / '+foodLines.length+' lines saved.'
+ }
+ select.onchange=()=>{stopAudio();selected=Number(select.value);update()};
+ async function remove(){
+  const id=foodLines[selected].id;
+  if(!recordings.has(id)||!confirm('Remove '+id+' from this browser?'))return;
+  stopAudio();
+  try{await recordingOp('readwrite',s=>s.delete(journal+'/'+id));keepRecording(id,null);update()}
+  catch{update('Could not remove the clip.')}
+ }
+ input.onchange=async()=>{
+  const files=[...input.files],clips=new Map(),chosen=foodLines[selected].id;
+  input.value='';stopAudio();status.textContent='Checking audio…';
+  for(const file of files){
+   const name=file.name.replace(/\.[^.]+$/,'').toLowerCase();
+   const id=foodLines.some(r=>r.id===name)?name:files.length===1?chosen:null;
+   if(id&&file.size<=4000000){
+    const url=await checkRecording(file);
+    if(url)clips.set(id,url)
+   }
+  }
+  if(!clips.size)return update('No matching playable clips.');
+  if([...clips.keys()].some(id=>recordings.has(id))&&!confirm('Replace the matching recordings?'))return update();
+  try{
+   if(!putLocal(journal+'-audio',true))throw Error('storage');
+   await recordingOp('readwrite',store=>{for(const [id,f] of clips)store.put(f,journal+'/'+id)});
+   for(const [id,f] of clips)keepRecording(id,f);
+   selected=foodLines.findIndex(r=>r.id===clips.keys().next().value);
+   update('Imported '+clips.size+' of '+files.length+'.')
+  }catch{update('Could not save here. Check browser storage.')}
+ };
+ update();loadRecordings().then(()=>update())
+}
+
 const sprite=i=>`<i class="sprArt" aria-hidden="true" style="background-image:var(--spr${i})"></i>`;
 const meals=[
  ['Fruit Salad','apple grape banana'],
@@ -5067,6 +5239,8 @@ const meals=[
  ['Orchard Juice','apple grape juice']
 ].map(([title,items],id)=>({title,recipe:list(items),id}));
 const dishArt=i=>i<6?`<i aria-hidden="true" class="dishPic" style="background-image:var(--dish${i})"></i>`:sprite(i+2).replace('sprArt','sprArt dishPic');
+// Preserve animal IDs in the daily list and badge album. All choices for
+// one animal come from the same pool, so its picture can't give the word away.
 const friends='cow donkey horse sheep goat chicken duck dog'.split(' ').map((name,id)=>({
  title:name[0].toUpperCase()+name.slice(1),w:list(name)[0],id,
  foods:list(name==='dog'?'meat carrot apple rice':
@@ -5080,6 +5254,7 @@ let dailyRefresh;
 function dailyBook(kind,leave){
  if(!studyOpen())return lockedActivity();
  activityVisit=true;
+ loadRecordings();
  const {cook,all,unlocked,title,art,name,room,show}=club(kind);
  startS(cook?'kitchen':'barn',room);
  const today=day(),done=S.daily[kind+'Done']??=[];
@@ -5134,6 +5309,7 @@ function feedFriend(x,menu,finish,today){
   tasks[x.id]=target.w;persist()
  }
  const picks=mix([target,...mix(x.foods.filter(w=>w!==target)).slice(0,2)]);
+ const request=chooseRequest('feed',target);
  let tray,ready=false;
  function lock(){
   ready=false;
@@ -5143,16 +5319,12 @@ function feedFriend(x,menu,finish,today){
   if(!tray.isConnected)return;
   if(day()!==today)return menu();
   lock();
-  play(target);
-  const voice=$('voice');
-  voice.onended=()=>{
-   voice.onended=stopAudio;
-   stopAudio();
+  hearRequest(request,target,()=>{
    if(!tray.isConnected)return;
    if(day()!==today)return menu();
    ready=true;
    tray.querySelectorAll('.snacks button').forEach(b=>b.disabled=false)
-  }
+  })
  }
  function feed(f){
   if(!ready||!tray.isConnected)return;
@@ -5171,6 +5343,8 @@ function feedFriend(x,menu,finish,today){
 }
 function cafe(meal,menu,finish,today){
  const {title,recipe,id}=meal;
+ const lines=recipe.map(w=>chooseRequest('cook',w));
+ const request=i=>hearRequest(lines[i],recipe[i]);
  const pantry=mix([...recipe,...mix(pool(4).filter(x=>!recipe.includes(x)&&x.w!=='chicken')).slice(0,6-recipe.length)]);
  let stage=0;
  function show(){
@@ -5179,8 +5353,8 @@ function cafe(meal,menu,finish,today){
   putS(head('Royal Café',menu,'Menu')+`<div class="cookRoom" data-today="${today}">
    <div class="cookHost"><div class="orderSlip">${dishArt(id)}<b>${title}</b></div>${pet(target?0:1)}</div>
    <div class="cookTable">
-   <div class="cookPrompt" role="status">${target?'Find ingredient '+(stage+1)+' of '+recipe.length+roundS(speaker+' Listen',()=>play(target)):'Stop in the green!'}</div>
-   <div class="recipeTrail">${recipe.map((w,i)=>i<stage?act(face(w),()=>play(w),'gathered','aria-label="Hear ingredient '+(i+1)+'"'):'<span class="'+(i===stage?'findNext':'')+'">?</span>').join('')}</div>
+   <div class="cookPrompt" role="status">${target?'Find ingredient '+(stage+1)+' of '+recipe.length+roundS(speaker+' Listen',()=>request(stage)):'Stop in the green!'}</div>
+   <div class="recipeTrail">${recipe.map((w,i)=>i<stage?act(face(w),()=>request(i),'gathered','aria-label="Hear ingredient '+(i+1)+'"'):'<span class="'+(i===stage?'findNext':'')+'">?</span>').join('')}</div>
    ${target?`<div class="pantry">${pantry.map(w=>act(face(w),()=>select(w),'ingredient','data-food="'+w.id+'" aria-label="'+w.w+'" '+(recipe.slice(0,stage).includes(w)?'disabled':''))).join('')}</div>`:
    `<div class="mixZone"><div class="mixDish"><div class="woodSpoon"></div><div class="mixBowl">♥</div></div>
    <svg viewBox="0 0 400 95" class="cookGauge" aria-hidden="true"></svg>${pink('Stop!',stop)}</div>`}
@@ -5189,12 +5363,12 @@ function cafe(meal,menu,finish,today){
  }
  function select(w){
   if(day()!==today)return menu();
-  if(w!==recipe[stage]){react(3);toast('Listen again!');speak('heartry',()=>play(recipe[stage]));return}
+  if(w!==recipe[stage]){react(3);toast('Listen again!');speak('heartry',()=>request(stage));return}
   const from=root.querySelector('[data-food="'+w.id+'"]').getBoundingClientRect();
   stage++;show();react(2);
   const slot=root.querySelectorAll('.gathered')[stage-1],to=slot.getBoundingClientRect();
   if(!still())slot.animate([{transform:`translate(${from.x-to.x+(from.width-to.width)/2}px,${from.y-to.y}px) scale(1.1)`,opacity:.55},{transform:'none',opacity:1}],{duration:330,easing:'ease-out'});
-  if(stage<recipe.length)play(recipe[stage]);else speak('stir')
+  if(stage<recipe.length)request(stage);else speak('stir')
  }
  let moving=false,lo,hi,pos,frame;
  function startGauge(){
@@ -5224,7 +5398,7 @@ function cafe(meal,menu,finish,today){
   root.querySelector('.mixZone button').textContent='Try again';
   react(3);speak('green');
  }
- show();speak('letscook',()=>play(recipe[0]));
+ show();speak('letscook',()=>request(0));
 }
 
 let runS=[],returnS=showMap,filterS=0;
