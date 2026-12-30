@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="application-version" content="1.2.1">
+<meta name="application-version" content="1.2.2">
 <meta name="theme-color" content="#ae2856">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -2001,13 +2001,17 @@ header .topbtn,header #unit,header #favorites{font-size:clamp(14px,1.35vw,19px);
 #castle .servePlate>.pic{width:min(24vh,40vw);height:min(24vh,40vw)}
 #castle .feedTray{width:min(100%,31em)}
 #castle .feedWish,#castle .snacks{display:flex;align-items:center;justify-content:center;gap:1em}
-#castle .feedWish .friendArt{padding:0}
 #castle .feedWish .pic{width:min(28vh,34vw);height:min(28vh,34vw)}
-#castle .feedWish .talk{align-self:flex-start;max-width:none;padding:.75em}
-#castle .feedWish .talk:after{left:10%;bottom:-.52em}
+#castle .feedWish .feedListen{font-size:1.09em;min-height:48px}
+#castle .servePlate .feedWord .pic{width:1.85em;height:1.85em;pointer-events:none}
 #castle .snacks{gap:.6em;width:100%}
-#castle .snacks button{border-radius:1em;padding:.45em;flex:1}
-#castle .snacks :is(.pic,.sprArt),#castle .feedWish .talk :is(.pic,.sprArt){width:min(14vh,19vw);height:min(14vh,19vw)}
+#castle .feedTray .snacks button.cream{border-radius:1.15em;padding:.52em .24em;flex:1;min-width:0;transition:opacity .15s}
+#castle .snacks button:disabled{opacity:.62;cursor:wait}
+#castle .snacks .pic{width:min(14vh,19vw);height:min(14vh,19vw);pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes feedSound{to{transform:scale(1.18)}}
+ #castle .feedTray:has(.snacks button:disabled) .feedListen svg{animation:feedSound .5s ease-in-out infinite alternate}
+}
 #castle .mixZone{gap:.12em}
 #castle .mixZone .mixDish{height:min(8.5em,19vh);width:min(11em,24vh)}
 #castle .mixZone .cookGauge{width:min(100%,53vh);height:13vh;overflow:visible}
@@ -4403,6 +4407,9 @@ const course=S.studyV1??={next:courseData.levels[1].start,done:[],memory:{},hist
 const courseWords=new Map(words.map(w=>[w.w,w.read]).concat(Object.entries(courseData.extra)));
 // The date is local to this device. A course answer never passes through judge().
 const unitGoal=5;
+const dailyCore=w=>w.u>=1&&w.u<=4&&basic(w);
+const spellKey=w=>w.w.trim().toLowerCase();
+// An earned daily credit from an older build stays valid until midnight.
 const todaySpelled=()=>S.daily.day===day()?S.daily.unitWords||[]:[];
 const spellCount=()=>Math.min(todaySpelled().length,unitGoal);
 const studyDone=()=>course.finish===day();
@@ -4419,10 +4426,11 @@ function dailyAction(){
  spellFive()
 }
 function countWord(w){
- if(w.u<1||w.u>4||activityVisit||returnS===arcade)return;
+ if(!dailyCore(w)||activityVisit||returnS===arcade)return;
  timeCheck();
  const list=S.daily.unitWords??=[];
- const key=w.w.trim().toLowerCase();
+ const key=spellKey(w);
+ S.coreRecent=[...(S.coreRecent||[]).filter(k=>k!==key),key];
  if(list.length<unitGoal&&!list.includes(key))list.push(key)
 }
 function newUnitRound(){
@@ -4435,11 +4443,17 @@ function newUnitRound(){
 }
 function spellFive(){
  if(wordsDone())return studyDone()?showMap():library();
- const nextRound=newUnitRound();
  const done=new Set(todaySpelled());
- const possible=words.filter(w=>w.u>=1&&w.u<=4&&!done.has(w.w.toLowerCase()));
- const missing=possible.filter(w=>!S.home.includes(w.id));
- const w=mix(missing.length?missing:possible)[0];
+ const possible=words.filter(w=>dailyCore(w)&&!done.has(spellKey(w)));
+ if(!possible.length){library();toast('Please ask a parent to check the Core word list.');return}
+ const nextRound=newUnitRound();
+ // A word can occur in two rooms. Prefer its uncollected copy, but
+ // rotate by spelling independently of the optional room collections.
+ const recent=S.coreRecent||[];
+ const candidates=mix(possible).sort((a,b)=>
+  recent.indexOf(spellKey(a))-recent.indexOf(spellKey(b))||
+  Number(S.home.includes(a.id))-Number(S.home.includes(b.id)));
+ const w=candidates[0];
  const leave=()=>showMap();
  leave.dailyWords=true;
  launch([w],leave);
@@ -4447,9 +4461,9 @@ function spellFive(){
 }
 function unitGoalText(){
  if(studyOpen())return 'Games, Cook and Feed are open!';
- if(studyDone())return 'Spell five different words from Units 1–4.';
+ if(studyDone())return 'Spell 5 different Core words from Units 1–4.';
  if(wordsDone())return 'Finish one new lesson to unlock play.';
- return 'Finish a new lesson and spell 5 words from Units 1–4.'
+ return 'Finish a new lesson and spell 5 Core words from Units 1–4.'
 }
 
 const courseAt=i=>courseData.lessons[i], currentCourse=()=>courseAt(course.run?.lesson??course.next);
@@ -4459,7 +4473,7 @@ let activityVisit=false;
 function markStudyLock(button){
  if(!button)return;
  button.classList.add('studyLocked');
- button.setAttribute('aria-description','Finish Study and spell five words to unlock');
+ button.setAttribute('aria-description','Finish Study and spell five Core words to unlock');
 }
 function lockedActivity(){library();toast(unitGoalText())}
 function studyRelock(){
@@ -4518,7 +4532,7 @@ function library(){
    <p>${courseLabel(target)} · ✓</p>
    ${l?`<div class="stSamples">${l.words.map(w=>`<span>${safe(w)}</span>`).join('')}</div>`:''}
    <div class="stActions">${open?pink('Play in the castle ›',showMap):pink('Spell words · '+spellCount()+'/5 ›',spellFive)}</div>
-   <small class="taskCount">${open?'Games, Cook and Feed are open!':'Units 1–4 · Spell 5 different words to unlock play.'}</small>
+   <small class="taskCount">${open?'Games, Cook and Feed are open!':'Units 1–4 · Spell 5 different Core words to unlock play.'}</small>
    <div class="stActions">${pillS('Study again',()=>courseStart(target))+roundS(nx?'Next lesson ›':'Mixed review ›',()=>courseStart(course.next))}</div>
    <small>${nx?'Up next · '+nx.words.join(' · '):'All main lessons complete!'}</small>${foot}`
   }
@@ -5053,7 +5067,11 @@ const meals=[
  ['Orchard Juice','apple grape juice']
 ].map(([title,items],id)=>({title,recipe:list(items),id}));
 const dishArt=i=>i<6?`<i aria-hidden="true" class="dishPic" style="background-image:var(--dish${i})"></i>`:sprite(i+2).replace('sprArt','sprArt dishPic');
-const friends=[['cow',14],['donkey',12],['horse','carrot'],['sheep',14],['goat',12],['chicken',13],['duck',13],['dog',15]].map(([name,food],id)=>({title:name[0].toUpperCase()+name.slice(1),w:list(name)[0],food,id}));
+const friends='cow donkey horse sheep goat chicken duck dog'.split(' ').map((name,id)=>({
+ title:name[0].toUpperCase()+name.slice(1),w:list(name)[0],id,
+ foods:list(name==='dog'?'meat carrot apple rice':
+   ['duck','chicken'].includes(name)?'rice tomato mango carrot':'apple carrot banana mango')
+}));
 function club(kind){
  const cook=kind==='cook',all=cook?meals:friends;
  return {cook,all,unlocked:S[kind+'Book']??=[],title:cook?'Royal Chef':'Farm Friend',art:cook?6:7,goal:cook?'Make all 10 dishes':'Feed all 8 animals',name:cook?'Recipe Book':'Farm Friends',room:cook?4:3,show:x=>cook?dishArt(x.id):face(x.w)};
@@ -5081,7 +5099,7 @@ function dailyBook(kind,leave){
     toast(cleared?(cook?'Already served!':'I’m full! Come back tomorrow.'):'All done for today!');return
    }
    const alive=()=>day()===today&&!done.includes(x.id)&&S.daily[kind+'List']?.includes(x.id);
-   const completeTask=()=>{
+   const completeTask=food=>{
     if(!alive())return menu();
     done.push(x.id);
     const first=!unlocked.includes(x.id);
@@ -5091,6 +5109,7 @@ function dailyBook(kind,leave){
     persist();startS(cook?'kitchen':'barn',room);
     putS(head(name,menu,'Back')+`<div class="cookRoom served" data-today="${today}"><div class="cookHost">${pet(2)}</div>
     <section class="servePlate"><h3>${x.title} ${cook?'is ready!':'is full!'}</h3>${show(x)}
+    ${!cook&&food?act(face(food)+speaker+safe(food.w),()=>play(food),'blueS feedWord'):''}
     <div class="awardLine">${badge?sprite(art)+title+'!':first?'New! · '+unlocked.length+' / '+all.length:'Well done!'}</div>
     ${pink(name+' ›',menu)}</section></div>`);
     speak(cook?'bite':'yummy');scatter()
@@ -5107,20 +5126,48 @@ function dailyBook(kind,leave){
 }
 function feedFriend(x,menu,finish,today){
  startS('barn',3);
- const foodArt=f=>typeof f==='number'?sprite(f):face(list(f)[0]);
- const picks=mix([x.food,...mix([12,13,14,15,'carrot'].filter(f=>f!==x.food)).slice(0,2)]);
- const labels={12:'hay',13:'grain',14:'grass',15:'dog biscuit',carrot:'carrot'};
- function feed(f){
+ const tasks=S.daily.feedWords??={};
+ let target=x.foods.find(w=>w.w===tasks[x.id]);
+ if(!target){
+  const unused=x.foods.filter(w=>!Object.values(tasks).includes(w.w));
+  target=mix(unused.length?unused:x.foods)[0];
+  tasks[x.id]=target.w;persist()
+ }
+ const picks=mix([target,...mix(x.foods.filter(w=>w!==target)).slice(0,2)]);
+ let tray,ready=false;
+ function lock(){
+  ready=false;
+  tray.querySelectorAll('.snacks button').forEach(b=>b.disabled=true)
+ }
+ function listen(){
+  if(!tray.isConnected)return;
   if(day()!==today)return menu();
-  if(f!==x.food){react(3);toast('Look at the little picture!');speak('foodtry');return}
-  finish()
+  lock();
+  play(target);
+  const voice=$('voice');
+  voice.onended=()=>{
+   voice.onended=stopAudio;
+   stopAudio();
+   if(!tray.isConnected)return;
+   if(day()!==today)return menu();
+   ready=true;
+   tray.querySelectorAll('.snacks button').forEach(b=>b.disabled=false)
+  }
+ }
+ function feed(f){
+  if(!ready||!tray.isConnected)return;
+  if(day()!==today)return menu();
+  lock();
+  if(f!==target){react(3);toast('Listen again!');speak('heartry',listen);return}
+  finish(target)
  }
  putS(head('Feeding time',menu,'Farm Friends')+`<div class="cookRoom" data-today="${today}"><div class="cookHost">${pet(0)}</div>
- <section class="servePlate feedTray"><h3>What does the ${x.w.w} want?</h3>
- <div class="feedWish">${act(face(x.w),()=>play(x.w),'friendArt','aria-label="Listen"')}<div class="talk">${foodArt(x.food)}</div></div>
- <div class="snacks">${picks.map(f=>act(foodArt(f),()=>feed(f),'cream','aria-label="'+labels[f]+'"')).join('')}</div>
+ <section class="servePlate feedTray"><h3>Listen and feed the ${x.w.w}.</h3>
+ <div class="feedWish">${face(x.w)}${act(speaker+' Listen',listen,'blueS feedListen')}</div>
+ <div class="snacks">${picks.map(f=>act(face(f),()=>feed(f),'cream','disabled aria-label="'+safe(f.w)+'"')).join('')}</div>
  </section></div>`);
- play(x.w)
+ tray=root.querySelector('.feedTray');
+ listen()
 }
 function cafe(meal,menu,finish,today){
  const {title,recipe,id}=meal;
@@ -5275,7 +5322,7 @@ function judge(w,value){
  const next=()=>{if(runS.length)challenge(runS.shift(),true);else returnS()};
 
  const title=ok?(locked?'Rescued!':'Welcome home!'):'Safe in the storeroom';
- const progressText=allCollected()?'★ Round '+cycleNumber()+' complete!':reached?(studyOpen()?'Both goals done!':'5 words done!'):ok&&previousCount===spellCount()&&!wordsDone()?'Already counted today':'';
+ const progressText=allCollected()?'★ Round '+cycleNumber()+' complete!':reached?(studyOpen()?'Both goals done!':'5 words done!'):ok&&!dailyCore(w)?'Bonus practice':ok&&previousCount===spellCount()&&!wordsDone()?'Already counted today':'';
  const goalLine=returnS===arcade?'':`<div class="goalLine">${wordLabel()}${progressText?' · '+progressText:''}</div>`;
  function retryActions(){
   const skip=inDaily?pillS('Another word',spellFive):pillS(returnS===arcade?'Next word':runS.length?'Next':'Storeroom',returnS===arcade?solo:runS.length?next:()=>vault());
